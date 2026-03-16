@@ -51,7 +51,6 @@ subroutine THWellSetup(pm_well_base,realization)
   type(grid_type), pointer :: grid
   type(option_type), pointer :: option
   type(connection_set_type), pointer :: connection_set
-  type(connection_set_type), pointer :: grid_connection_set
   type(connection_set_type), pointer :: bc_connection_set
   type(th_parameter_type), pointer :: th_parameter
   type(th_auxvar_type), pointer :: auxvars(:)
@@ -60,8 +59,7 @@ subroutine THWellSetup(pm_well_base,realization)
   PetscReal :: surface_area
   PetscInt :: local_id
   PetscInt :: ghosted_id, ghosted_id_up, ghosted_id_dn
-  PetscInt :: grid_id_up, grid_id_dn
-  PetscInt :: i, j, k, iconn, idof, iconn2
+  PetscInt :: i, j, k, iconn, idof
   PetscInt :: nx, ny, nz
   PetscInt :: offset_i, offset_j, offset_k
   PetscInt :: istart, iend, kstart, kend, dk
@@ -72,7 +70,7 @@ subroutine THWellSetup(pm_well_base,realization)
   PetscInt, allocatable :: inactive_cells(:)
   PetscReal, allocatable :: len_(:,:)
   PetscReal :: segment_length
-  PetscBool :: found
+  PetscReal :: dx, dy, dz
 
   if (.not.associated(pm_well_base)) return
 
@@ -313,60 +311,45 @@ subroutine THWellSetup(pm_well_base,realization)
       endif
     case(4)
       iconn = 0
+      ! num_connections set to pm_well%well_grid%nsegments above
       do i = 1, num_connections
         iconn = iconn + 1
         ghosted_id_up = pm_well%well_grid%h_ghosted_id(i)
         ghosted_id_dn = pm_well%well_grid%h_ghosted_id(i+1)
         connection_set%id_up(iconn) = ghosted_id_up
         connection_set%id_dn(iconn) = ghosted_id_dn
+        connection_set%dist(-1,iconn) = UNINITIALIZED_DOUBLE
+        dx = pm_well%well_grid%h(i+1)%x - pm_well%well_grid%h(i)%x
+        dy = pm_well%well_grid%h(i+1)%y - pm_well%well_grid%h(i)%y
+        dz = pm_well%well_grid%h(i+1)%z - pm_well%well_grid%h(i)%z
+        connection_set%dist(1,iconn) = dx
+        connection_set%dist(2,iconn) = dy
+        connection_set%dist(3,iconn) = dz
+        connection_set%dist(0,iconn) = sqrt(dx*dx+dy*dy+dz*dz)
+        connection_set%dist(-1,iconn) = UNINITIALIZED_DOUBLE
+        if (i == 1) then
+          dx = pm_well%well_grid%h(i)%x - pm_well%well_grid%tophole(1)
+          dy = pm_well%well_grid%h(i)%y - pm_well%well_grid%tophole(2)
+          dz = pm_well%well_grid%h(i)%z - pm_well%well_grid%tophole(3)
+          bc_connection_set%id_dn(1) = ghosted_id_up
+          bc_connection_set%dist(-1,1) = UNINITIALIZED_DOUBLE
+          bc_connection_set%dist(0,1) = sqrt(dx*dx+dy*dy+dz*dz)
+          bc_connection_set%dist(1:3,1) = [dx,dy,dz]
+        endif
+        if (i == num_connections) then
+          dx = pm_well%well_grid%h(i+1)%x - pm_well%well_grid%bottomhole(1)
+          dy = pm_well%well_grid%h(i+1)%y - pm_well%well_grid%bottomhole(2)
+          dz = pm_well%well_grid%h(i+1)%z - pm_well%well_grid%bottomhole(3)
+          bc_connection_set%id_dn(2) = ghosted_id_dn
+          bc_connection_set%dist(-1,2) = UNINITIALIZED_DOUBLE
+          bc_connection_set%dist(0,2) = sqrt(dx*dx+dy*dy+dz*dz)
+          bc_connection_set%dist(1:3,2) = [dx,dy,dz]
+        endif
       enddo
-      grid_connection_set => grid%internal_connection_set_list%first
-      do iconn2 = 1, grid_connection_set%num_connections
-        grid_id_up = grid_connection_set%id_up(iconn2)
-        grid_id_dn = grid_connection_set%id_dn(iconn2)
-        do iconn = 1, num_connections
-          if (connection_set%area(iconn) > 0.d0) cycle
-          ghosted_id_up = connection_set%id_up(iconn)
-          ghosted_id_dn = connection_set%id_dn(iconn)
-          found = PETSC_FALSE
-          if (grid_id_up == ghosted_id_up) then
-            found = (grid_id_dn == ghosted_id_dn)
-          elseif (grid_id_up == ghosted_id_dn) then
-            found = (grid_id_dn == ghosted_id_up)
-          endif
-          if (found) then
-            connection_set%dist(:,iconn) = grid_connection_set%dist(:,iconn2)
-            if (grid_id_up /= ghosted_id_up) then
-              connection_set%dist(1:3,iconn) = -connection_set%dist(1:3,iconn)
-              connection_set%dist(-1,iconn) = 1.d0-connection_set%dist(-1,iconn)
-            endif
-            dist_up = connection_set%dist(-1,iconn)*connection_set%dist(0,iconn)
-            dist_dn = connection_set%dist(0,iconn) - dist_up
-            connection_set%area(iconn) = pipe_cross_sectional_area
-            len_(:,ghosted_id_up) = len_(:,ghosted_id_up) + &
-              dist_up*connection_set%dist(1:3,iconn)
-            len_(:,ghosted_id_dn) = len_(:,ghosted_id_dn) + &
-              dist_dn*connection_set%dist(1:3,iconn)
-            if (iconn == 1) then
-              bc_connection_set%id_dn(1) = ghosted_id_up
-              bc_connection_set%dist(0,1) = dist_up
-              bc_connection_set%dist(-1,1) = 0.d0 ! fraction upwind
-              bc_connection_set%dist(1:3,1) = connection_set%dist(1:3,iconn)
-              bc_connection_set%area(1) = pipe_cross_sectional_area
-              len_(:,ghosted_id_up) = len_(:,ghosted_id_up) + &
-                dist_up*connection_set%dist(1:3,iconn)
-            elseif (iconn == num_connections) then
-              bc_connection_set%id_dn(2) = ghosted_id_up
-              bc_connection_set%dist(0,2) = dist_dn
-              bc_connection_set%dist(-1,2) = 0.d0 ! fraction upwind
-              bc_connection_set%dist(1:3,2) = -connection_set%dist(1:3,iconn)
-              bc_connection_set%area(2) = pipe_cross_sectional_area
-              len_(:,ghosted_id_dn) = len_(:,ghosted_id_dn) + &
-                dist_dn*connection_set%dist(1:3,iconn)
-            endif
-            exit
-          endif
-        enddo
+      do i = 1, num_well_cells
+        len_(:,i) = [pm_well%well_grid%dx(i), &
+                     pm_well%well_grid%dy(i), &
+                     pm_well%well_grid%dz(i)]
       enddo
   end select
   pm_well%connection_set => connection_set
