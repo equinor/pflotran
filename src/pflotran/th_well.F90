@@ -71,6 +71,7 @@ subroutine THWellSetup(pm_well_base,realization)
   PetscReal, allocatable :: len_(:,:)
   PetscReal :: segment_length
   PetscReal :: dx, dy, dz
+  PetscReal :: tempreal
 
   if (.not.associated(pm_well_base)) return
 
@@ -322,34 +323,38 @@ subroutine THWellSetup(pm_well_base,realization)
         dx = pm_well%well_grid%h(i+1)%x - pm_well%well_grid%h(i)%x
         dy = pm_well%well_grid%h(i+1)%y - pm_well%well_grid%h(i)%y
         dz = pm_well%well_grid%h(i+1)%z - pm_well%well_grid%h(i)%z
-        connection_set%dist(1,iconn) = dx
-        connection_set%dist(2,iconn) = dy
-        connection_set%dist(3,iconn) = dz
-        connection_set%dist(0,iconn) = sqrt(dx*dx+dy*dy+dz*dz)
+        tempreal = sqrt(dx*dx+dy*dy+dz*dz)
+        connection_set%dist(0,iconn) = tempreal
+        connection_set%dist(1,iconn) = dx/tempreal
+        connection_set%dist(2,iconn) = dy/tempreal
+        connection_set%dist(3,iconn) = dz/tempreal
         connection_set%dist(-1,iconn) = UNINITIALIZED_DOUBLE
         if (i == 1) then
           dx = pm_well%well_grid%h(i)%x - pm_well%well_grid%tophole(1)
           dy = pm_well%well_grid%h(i)%y - pm_well%well_grid%tophole(2)
           dz = pm_well%well_grid%h(i)%z - pm_well%well_grid%tophole(3)
+          tempreal = sqrt(dx*dx+dy*dy+dz*dz)
           bc_connection_set%id_dn(1) = ghosted_id_up
           bc_connection_set%dist(-1,1) = UNINITIALIZED_DOUBLE
-          bc_connection_set%dist(0,1) = sqrt(dx*dx+dy*dy+dz*dz)
-          bc_connection_set%dist(1:3,1) = [dx,dy,dz]
+          bc_connection_set%dist(0,1) = tempreal
+          bc_connection_set%dist(1:3,1) = [dx,dy,dz]/tempreal
         endif
         if (i == num_connections) then
           dx = pm_well%well_grid%h(i+1)%x - pm_well%well_grid%bottomhole(1)
           dy = pm_well%well_grid%h(i+1)%y - pm_well%well_grid%bottomhole(2)
           dz = pm_well%well_grid%h(i+1)%z - pm_well%well_grid%bottomhole(3)
+          tempreal = sqrt(dx*dx+dy*dy+dz*dz)
           bc_connection_set%id_dn(2) = ghosted_id_dn
           bc_connection_set%dist(-1,2) = UNINITIALIZED_DOUBLE
-          bc_connection_set%dist(0,2) = sqrt(dx*dx+dy*dy+dz*dz)
-          bc_connection_set%dist(1:3,2) = [dx,dy,dz]
+          bc_connection_set%dist(0,2) = tempreal
+          bc_connection_set%dist(1:3,2) = [dx,dy,dz]/tempreal
         endif
       enddo
       do i = 1, num_well_cells
-        len_(:,i) = [pm_well%well_grid%dx(i), &
-                     pm_well%well_grid%dy(i), &
-                     pm_well%well_grid%dz(i)]
+        ghosted_id = pm_well%well_grid%h_ghosted_id(i)
+        len_(:,ghosted_id) = [pm_well%well_grid%dx(i), &
+                              pm_well%well_grid%dy(i), &
+                              pm_well%well_grid%dz(i)]
       enddo
   end select
   pm_well%connection_set => connection_set
